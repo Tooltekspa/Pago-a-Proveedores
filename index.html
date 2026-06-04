@@ -620,22 +620,24 @@ let state = {
 // ============================================================
 //  API — llamadas al GAS
 // ============================================================
+// ── CORS-safe API para Google Apps Script ────────────────────────────────
+// GAS no responde al preflight OPTIONS de fetch POST con JSON headers.
+// Solución: TODO va como GET con URLSearchParams.
+// Datos grandes (entries KPI) se pasan como parámetro serializado en GET.
+// El login envía la contraseña en base64 (ofuscación básica sobre HTTPS).
 async function apiGet(params) {
   const url = new URL(GAS_URL);
   Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, String(v)));
   const res = await fetch(url.toString(), { redirect: 'follow' });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
   return res.json();
 }
+// apiPost ahora también usa GET — GAS enruta por el campo "action"
+// Los datos de escritura van codificados en parámetros GET.
 async function apiPost(body) {
-  const res = await fetch(GAS_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    redirect: 'follow'
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
+  // Mismo mecanismo que apiGet: todo como query params
+  // Los valores grandes (entries JSON) se comprimen con encodeURIComponent
+  return apiGet(body);
 }
 function token() { return state.session ? state.session.token : ''; }
 
@@ -649,7 +651,7 @@ function showLoader(msg = 'Cargando…') {
 function hideLoader() { document.getElementById('loader-overlay').classList.remove('show'); }
 function setSyncState(status, msg) {
   const dot = document.getElementById('sync-dot');
-  dot.className = 'sync-dot' + (status === 'syncing' ? ' syncing' : status === 'error' ? ' error' : '');
+  dot.className = 'sync-dot' + (status === 'syncing' ? ' syncing' : status === 'error' || status === 'warn' ? ' error' : '');
   document.getElementById('sync-label').textContent = msg;
 }
 
@@ -709,7 +711,13 @@ async function loadBeneficiarios() {
   setSyncState('syncing','Sincronizando…');
   try {
     const data = await apiGet({ action:'beneficiarios', token:token(), activeOnly:'true' });
-    if (!data.ok) throw new Error(data.error);
+    // Log siempre visible en la barra de sync para diagnóstico
+    console.log('[GAS beneficiarios]', JSON.stringify(data).slice(0, 300));
+    if (!data.ok) {
+      setSyncState('error', 'Error: ' + (data.error||'?'));
+      showDiagBanner('beneficiarios', data);
+      return false;
+    }
     state.beneficiarios = data.data || [];
     // Rebuild lookup
     state.benefByRut = {};
@@ -718,13 +726,63 @@ async function loadBeneficiarios() {
     });
     document.getElementById('badge-benef').textContent = state.beneficiarios.length;
     document.getElementById('f-rut-hint').textContent = `${state.beneficiarios.length} proveedores disponibles`;
-    setSyncState('ok', `Sync ${new Date().toLocaleTimeString('es-CL',{hour:'2-digit',minute:'2-digit'})}`);
+    if (state.beneficiarios.length === 0) {
+      // Pedir diagnóstico detallado al GAS para mostrar causa exacta
+      apiGet({ action:'diagnostico', token:token() }).then(diag => {
+        const d = diag || {};
+        const totalRows  = d.totalRows || 0;
+        const counts     = d.activoCounts || {};
+        const sheetNames = (d.allSheets || []).join(', ');
+        let causa = '';
+        if (totalRows === 0) {
+          causa = `La hoja "${d.sheetName||'Beneficiarios'}" está vacía (0 filas de datos). Ejecuta migrateAllData() en Apps Script.`;
+        } else if (counts.VACIO > 0) {
+          causa = `La hoja tiene ${totalRows} fila(s) pero la columna "Activo" está vacía en ${counts.VACIO} fila(s). El GAS las estaba filtrando. Esto ya fue corregido — vuelve a desplegar Code.gs.`;
+        } else if (counts.FALSE === totalRows) {
+          causa = `Todas las ${totalRows} filas tienen Activo=FALSE. Actívalas en el Sheet o usa activeOnly=false.`;
+        } else {
+          causa = `La hoja tiene ${totalRows} fila(s). Activo TRUE:${counts.TRUE||0} FALSE:${counts.FALSE||0} Vacío:${counts.VACIO||0}. Hojas: ${sheetNames}`;
+        }
+        setSyncState('warn', `Vacío: ${causa.slice(0,60)}…`);
+        showDiagBanner('beneficiarios_vacio', { ...data, _causa: causa, _diag: diag });
+        console.warn('[DIAGNÓSTICO]', causa, diag);
+      }).catch(() => {
+        setSyncState('warn', 'Hoja vacía — abre consola F12 para diagnóstico');
+        showDiagBanner('beneficiarios_vacio', data);
+      });
+    } else {
+      setSyncState('ok', `Sync ${new Date().toLocaleTimeString('es-CL',{hour:'2-digit',minute:'2-digit'})} · ${state.beneficiarios.length} prov.`);
+    }
     return true;
   } catch(e) {
-    setSyncState('error','Error de sync');
+    setSyncState('error','Error de sync: '+e.message);
+    console.error('[GAS beneficiarios error]', e);
     toast('Error al cargar beneficiarios: '+e.message,'error');
     return false;
   }
+}
+
+// Banner de diagnóstico visible en la UI
+function showDiagBanner(type, data) {
+  let msg = '';
+  if (type === 'beneficiarios') {
+    msg = '⚠ Error GAS: ' + (data.error||'desconocido');
+  } else if (type === 'beneficiarios_vacio') {
+    msg = data._causa || '⚠ Hoja Beneficiarios vacía — ejecuta migrateAllData() en Apps Script';
+  }
+  if (!msg) return;
+  const foot = document.querySelector('.sidebar-foot');
+  if (!foot) return;
+  let banner = document.getElementById('diag-banner');
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'diag-banner';
+    banner.style.cssText = 'margin-top:10px;padding:8px 10px;background:#FDE0DD;color:#8b1a1a;border-radius:6px;font-size:11px;line-height:1.5;cursor:pointer;word-break:break-word;';
+    banner.title = 'Clic para ver diagnóstico completo en consola (F12)';
+    banner.addEventListener('click', () => console.log('[DIAGNÓSTICO COMPLETO]', data));
+    foot.appendChild(banner);
+  }
+  banner.textContent = msg;
 }
 
 async function loadRedirects() {
@@ -789,7 +847,8 @@ async function attemptLogin() {
   const btn=document.getElementById('btn-login');
   btn.textContent='Ingresando…'; btn.disabled=true;
   try {
-    const data = await apiPost({ action:'login', username, password, role:selectedLoginRole });
+    // Contraseña en base64 para no viajar en texto plano en la URL (HTTPS la cifra de igual forma)
+    const data = await apiGet({ action:'login', username, password: btoa(unescape(encodeURIComponent(password))), role:selectedLoginRole });
     if (data.ok && data.token) {
       state.session = data.user;
       state.session.token = data.token;
