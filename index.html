@@ -1367,7 +1367,7 @@ document.getElementById('benef-body').addEventListener('click',async e=>{
   const editKey=btn.dataset.editKey;
   if (editKey){
     const [rut,banco,cuenta]=editKey.split('|');
-    const b=state.beneficiarios.find(x=>x.rut===rut&&x.banco===banco&&x.cuenta===cuenta);
+    const b=state.beneficiarios.find(x=>String(x.rut)===rut&&String(x.banco)===banco&&String(x.cuenta)===cuenta);
     if (b) enterEditMode(b); return;
   }
   const toggleKey=btn.dataset.toggleKey;
@@ -1386,7 +1386,7 @@ document.getElementById('benef-body').addEventListener('click',async e=>{
   const deleteKey=btn.dataset.deleteKey;
   if (deleteKey){
     const [rut,banco,cuenta]=deleteKey.split('|');
-    const b=state.beneficiarios.find(x=>x.rut===rut&&x.banco===banco&&x.cuenta===cuenta);
+    const b=state.beneficiarios.find(x=>String(x.rut)===rut&&String(x.banco)===banco&&String(x.cuenta)===cuenta);
     if (!b||!confirm(`¿Eliminar "${b.nombre}"?`)) return;
     showLoader('Eliminando…');
     try {
