@@ -1606,7 +1606,7 @@ document.getElementById('btn-export-banco').addEventListener('click',()=>{
   state.pending.forEach(d=>{
     const rutBanco=String(d.rutPago||d.rut).replace(/[-.\s]/g,'').toUpperCase();
     const glosa=d.numero||d.referencia;
-    rows.push([String(state.config.cuentaOrigen),state.config.monedaOrigen,String(d.cuenta),state.config.monedaDestino,d.codigoSBIF||'',rutBanco,d.nombrePago||d.nombre,d.monto,glosa,d.correo||'',glosa,glosa,glosa]);
+    (function(){var LIM=5000000;var montos=d.monto>LIM?(function(){var r=[],rest=d.monto;while(rest>LIM){r.push(LIM);rest-=LIM;}if(rest>0)r.push(rest);return r;})():[d.monto];montos.forEach(function(m){rows.push([String(state.config.cuentaOrigen),state.config.monedaOrigen,String(d.cuenta),state.config.monedaDestino,d.codigoSBIF||'',rutBanco,d.nombrePago||d.nombre,m,glosa,d.correo||'',glosa,glosa,glosa]);});})();
   });
   const ws=XLSX.utils.aoa_to_sheet(rows);
   for (let r=1;r<rows.length+1;r++){
