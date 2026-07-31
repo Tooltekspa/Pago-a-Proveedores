@@ -1335,6 +1335,7 @@ document.getElementById('btn-add-benef').addEventListener('click',async()=>{
     toast(res.message||'Guardado','success');
     resetBenefForm(); exitEditMode();
     await loadBeneficiarios(); renderBeneficiarios();
+    const n = reconciliarPendientes(); if (n) toast(`Se actualizaron ${n} documento(s) pendiente(s) con los nuevos datos bancarios`,'success');
   } catch(e){ toast('Error: '+e.message,'error'); } finally{ hideLoader(); }
 });
 
@@ -1539,6 +1540,27 @@ function resolvePaymentData(rut) {
     motivoRedirect:redir?redir.motivo:'', incomplete:!b
   };
 }
+
+  function reconciliarPendientes() {
+      let cambios = 0;
+      state.pending.forEach(d => {
+            const resolved = resolvePaymentData(d.rut);
+            const huboCambio = resolved.banco !== d.banco || resolved.cuenta !== d.cuenta || resolved.incomplete !== d.incomplete;
+            if (huboCambio) {
+                    d.banco = resolved.banco;
+                    d.cuenta = resolved.cuenta;
+                    d.correo = resolved.correo;
+                    d.codigoSBIF = resolved.codigoSBIF;
+                    d.rutPago = resolved.rutPago;
+                    d.nombrePago = resolved.nombrePago;
+                    d.motivoRedirect = resolved.motivoRedirect;
+                    d.incomplete = resolved.incomplete;
+                    cambios++;
+            }
+      });
+      if (cambios) { savePending(); renderPending(); }
+      return cambios;
+  }
 document.getElementById('btn-import-erp').addEventListener('click',()=>document.getElementById('erp-file').click());
 document.getElementById('erp-file').addEventListener('change',async e=>{
   const file=e.target.files[0]; if(!file) return;
@@ -1695,6 +1717,7 @@ document.getElementById('kpi-file').addEventListener('change',async e=>{
     document.getElementById('login-overlay').classList.add('hidden');
     loadPending();
     await loadAllRemote();
+    reconciliarPendientes();
     renderPending();
     updateSessionTimer();
   } else {
